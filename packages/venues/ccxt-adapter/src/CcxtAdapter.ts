@@ -9,6 +9,7 @@ import { RetryableAdapterError, TerminalAdapterError, createLogger } from '@open
 import { meterRequests } from './requestMeter.js'
 import { gateRequests } from './restHold.js'
 import { shareMarketMap } from './marketMap.js'
+import { holdStream } from './streamHolds.js'
 
 /**
  * Generic PerpExchangeAdapter over any ccxt.pro exchange.
@@ -944,13 +945,14 @@ export class CcxtAdapter implements PerpExchangeAdapter {
       })
     }, signal)
 
-    const trades = (async () => {
+    const trades = holdStream(this.exchange, 'trades', symbol, async () => {
       while (!signal?.aborted) {
-        const rows = await ex.watchTrades(symbol)
+        const rows = await this.raceAbort(ex.watchTrades(symbol), signal)
+        if (rows === null) return
         const last = rows[rows.length - 1]
         if (last?.price !== undefined) emit({ last: last.price, timestamp: last.timestamp ?? Date.now() })
       }
-    })()
+    })
 
     // Either stream ending ends the feed, exactly as a single watch would: the
     // caller reconnects, and a half-live ticker is worse than a restarted one.
@@ -1033,24 +1035,28 @@ export class CcxtAdapter implements PerpExchangeAdapter {
   }
 
   async watchTrades(symbol: string, callback: (trades: ExchangeTrade[]) => void, signal?: AbortSignal): Promise<void> {
-    while (!signal?.aborted) {
-      const trades = await this.raceAbort(this.exchange.watchTrades(symbol), signal)
-      if (trades === null) return
-      callback(trades.map(this.mapTrade))
-    }
+    await holdStream(this.exchange, 'trades', symbol, async () => {
+      while (!signal?.aborted) {
+        const trades = await this.raceAbort(this.exchange.watchTrades(symbol), signal)
+        if (trades === null) return
+        callback(trades.map(this.mapTrade))
+      }
+    })
   }
 
   async watchOrderBook(symbol: string, callback: (ob: OrderBook) => void, depth = 20, signal?: AbortSignal): Promise<void> {
-    while (!signal?.aborted) {
-      const ob = await this.raceAbort(this.exchange.watchOrderBook(symbol, depth), signal)
-      if (ob === null) return
-      callback({
-        symbol,
-        timestamp: ob.timestamp ?? Date.now(),
-        bids: ob.bids as [number, number][],
-        asks: ob.asks as [number, number][],
-      })
-    }
+    await holdStream(this.exchange, 'orderBook', symbol, async () => {
+      while (!signal?.aborted) {
+        const ob = await this.raceAbort(this.exchange.watchOrderBook(symbol, depth), signal)
+        if (ob === null) return
+        callback({
+          symbol,
+          timestamp: ob.timestamp ?? Date.now(),
+          bids: ob.bids as [number, number][],
+          asks: ob.asks as [number, number][],
+        })
+      }
+    })
   }
 
   async watchMyTrades(callback: (trades: ExchangeTrade[]) => void, params?: Record<string, unknown>, signal?: AbortSignal): Promise<void> {
