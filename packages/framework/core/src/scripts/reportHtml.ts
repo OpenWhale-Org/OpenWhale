@@ -137,6 +137,8 @@ section:first-of-type{border-top:none}
 .legend .hint{color:var(--ink-3)}
 .legend .clip{color:var(--warn);font-style:italic}
 .tblwrap{overflow-x:auto;border:1px solid var(--rule);background:var(--surface);margin:0 0 8px}
+/* Prose stays at a readable measure; a wide table takes the whole window. */
+@media(min-width:1725px){body{overflow-x:clip}.tblwrap{width:calc(100vw - 44px);margin-left:calc((100% - 100vw) / 2 + 22px)}}
 table{border-collapse:collapse;width:100%;min-width:960px}
 table.slim{min-width:560px}
 th{font-family:var(--f-sans);font-size:11px;font-weight:600;color:var(--ink-3);text-align:right;padding:8px 10px;border-bottom:1px solid var(--rule-2);background:var(--surface);position:sticky;top:0;white-space:nowrap}
