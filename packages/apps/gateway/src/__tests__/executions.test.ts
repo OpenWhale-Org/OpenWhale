@@ -121,4 +121,49 @@ describe('readExecutions', () => {
   it('is empty, not an error, before anything has executed', async () => {
     expect(await readExecutions(dataDir)).toEqual([])
   })
+
+  /* 2026-12-05: a quiet instance's page made every poll parse the whole week
+     of every executor's log. Lines are now found by substring before parsing —
+     these pin that the shortcut returns exactly what the full scan did. */
+  it('one instance among many: finds only its own, newest first, across days and executors', async () => {
+    const other = (at: string) => record(at, { instruction: { messageId: at, action: 'place', instanceId: 'inst_b' } })
+    write('engine', '2026-09-01', [other('2026-09-01T01:00:00.000Z'), record('2026-09-01T02:00:00.000Z'), other('2026-09-01T03:00:00.000Z')])
+    write('engine', '2026-09-02', [record('2026-09-02T01:00:00.000Z'), other('2026-09-02T02:00:00.000Z'), record('2026-09-02T03:00:00.000Z')])
+    write('timed', '2026-09-02', [other('2026-09-02T02:30:00.000Z'), record('2026-09-02T02:45:00.000Z')])
+
+    const rows = await readExecutions(dataDir, { instanceId: 'inst_a' })
+    expect(rows.map(r => r.executedAt)).toEqual([
+      '2026-09-02T03:00:00.000Z',
+      '2026-09-02T02:45:00.000Z',
+      '2026-09-02T01:00:00.000Z',
+      '2026-09-01T02:00:00.000Z',
+    ])
+  })
+
+  it('a line that only mentions the instance elsewhere is not its execution', async () => {
+    write('engine', '2026-09-01', [
+      record('2026-09-01T01:00:00.000Z', { instruction: { messageId: 'x', action: 'place', instanceId: 'inst_b', note: 'hedges inst_a' } }),
+      record('2026-09-01T02:00:00.000Z', { instruction: { messageId: 'y', action: 'place', instanceId: 'inst_ab' } }),
+      record('2026-09-01T03:00:00.000Z'),
+    ])
+    const rows = await readExecutions(dataDir, { instanceId: 'inst_a' })
+    expect(rows.map(r => r.executedAt)).toEqual(['2026-09-01T03:00:00.000Z'])
+  })
+
+  it('a torn last line and a file without a trailing newline do not hide the lines before them', async () => {
+    const dir = path.join(dataDir, 'executions', 'engine')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, '2026-09-01.jsonl'),
+      JSON.stringify(record('2026-09-01T01:00:00.000Z')) + '\n' + JSON.stringify(record('2026-09-01T02:00:00.000Z')) + '\n{"instruction":{"instanceId":"inst_a"')
+    expect((await readExecutions(dataDir, { instanceId: 'inst_a' })).map(r => r.executedAt))
+      .toEqual(['2026-09-01T02:00:00.000Z', '2026-09-01T01:00:00.000Z'])
+    expect((await readExecutions(dataDir)).length).toBe(2)
+  })
+
+  it('the page size still counts matches, not lines', async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => record(`2026-09-01T00:${String(i).padStart(2, '0')}:00.000Z`, i % 3 ? { instruction: { messageId: String(i), action: 'place', instanceId: 'inst_b' } } : {}))
+    write('engine', '2026-09-01', rows)
+    const got = await readExecutions(dataDir, { instanceId: 'inst_a', limit: 4 })
+    expect(got.map(r => r.executedAt)).toEqual(['2026-09-01T00:27:00.000Z', '2026-09-01T00:24:00.000Z', '2026-09-01T00:21:00.000Z', '2026-09-01T00:18:00.000Z'])
+  })
 })

@@ -71,10 +71,8 @@ export async function readExecutions(dataDir: string, query: ExecutionQuery = {}
       } catch {
         continue   // rotated away between readdir and read
       }
-      const lines = content.split('\n')
-      for (let i = lines.length - 1; i >= 0 && mine.length < limit; i--) {
-        const line = lines[i]!.trim()
-        if (!line) continue
+      for (const line of linesNewestFirst(content, query.instanceId)) {
+        if (mine.length >= limit) break
         let record: ExecutionRecord
         try {
           record = { ...(JSON.parse(line) as ExecutionRecord), executorId }
@@ -91,6 +89,39 @@ export async function readExecutions(dataDir: string, query: ExecutionQuery = {}
 
   collected.sort((a, b) => Date.parse(b.executedAt) - Date.parse(a.executedAt))
   return collected.slice(0, limit)
+}
+
+/**
+ * A file's non-empty lines, last first — only those mentioning `needle` when
+ * one is given.
+ *
+ * The needle is what keeps a filtered read cheap. One instance's page asks for
+ * its last 200 executions, and for a quiet instance they are not there to be
+ * found: the scan runs through every executor's whole week looking. Parsing
+ * each line to learn it belongs to someone else cost 45MB of JSON per request
+ * (2026-12-05 — a third of the gateway's CPU, with four pages polling), so a
+ * line is located by substring first and parsed only if it can match. The
+ * exact check still happens on the parsed record.
+ */
+function* linesNewestFirst(content: string, needle?: string): Generator<string> {
+  let end = content.length
+  while (end > 0) {
+    let start: number
+    if (needle) {
+      const hit = content.lastIndexOf(needle, end - 1)
+      if (hit < 0) return
+      start = content.lastIndexOf('\n', hit) + 1
+      const stop = content.indexOf('\n', hit)
+      // A hit at or past `end` belongs to a line already yielded
+      const line = content.slice(start, stop < 0 || stop > end ? end : stop).trim()
+      if (line) yield line
+    } else {
+      start = content.lastIndexOf('\n', end - 1) + 1
+      const line = content.slice(start, end).trim()
+      if (line) yield line
+    }
+    end = start - 1
+  }
 }
 
 function matches(record: ExecutionRecord, query: ExecutionQuery): boolean {
